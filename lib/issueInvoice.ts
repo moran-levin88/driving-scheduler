@@ -4,6 +4,7 @@ import { createInvoice, type PaymentMethodForInvoice } from '@/lib/morning'
 import { sendInvoiceToStudent } from '@/lib/email'
 import { splitIntoLessonLines } from '@/lib/lessonLabel'
 import { lessonPriceOf, excessOver } from '@/lib/overpayment'
+import { CHARGE_INVOICES, chargeInvoices } from '@/lib/chargePayments'
 
 export type IssueResult =
   | { ok: true; invoice: { id: string; invoiceId: string | null; invoiceNumber: string | null; invoiceUrl: string | null } }
@@ -21,7 +22,7 @@ export async function issueMissingInvoice(id: string, opts: { useTodayDate?: boo
     include: {
       student: { select: { name: true, email: true, idNumber: true, pricePer20Min: true } },
       payments: true,
-      charge: { select: { amount: true } },
+      charge: { select: { id: true } },
     },
   })
   if (!invoice) return { ok: false, status: 404, error: 'Not found' }
@@ -37,8 +38,19 @@ export async function issueMissingInvoice(id: string, opts: { useTodayDate?: boo
     // A one-off charge not tied to any lesson — it never gets a Payment row
     // (see /api/students/[id]/charge), so the lesson lookup below would
     // always come up empty for it.
-    // A test paid for more than its price carries a separate "יתרה" line
-    const chargeExcess = invoice.charge ? Math.max(0, invoice.amount - invoice.charge.amount) : 0
+    // A test paid beyond what was still owed on it (after any earlier partial
+    // payments) carries a separate "יתרה" line
+    let chargeExcess = 0
+    const chargeRefId = invoice.chargeId ?? invoice.charge?.id
+    if (chargeRefId) {
+      const charge = await prisma.charge.findUnique({ where: { id: chargeRefId }, include: CHARGE_INVOICES })
+      if (charge) {
+        const paidBefore = chargeInvoices(charge)
+          .filter(inv => inv.id !== invoice.id && inv.createdAt < invoice.createdAt)
+          .reduce((sum, inv) => sum + inv.amount, 0)
+        chargeExcess = Math.max(0, invoice.amount - Math.max(0, charge.amount - paidBefore))
+      }
+    }
     lines = chargeExcess > 0
       ? [{ description: invoice.description, amount: invoice.amount - chargeExcess }, { description: 'יתרה — הפקדה לשיעורים הבאים', amount: chargeExcess }]
       : [{ description: invoice.description, amount: invoice.amount }]

@@ -210,9 +210,13 @@ model Invoice {
   createdAt     DateTime      @default(now())
 
   payments Payment[]
-  charge   Charge?
+  charge   Charge?       @relation("ChargeFirstInvoice")
+  // Set on every invoice that pays (part of) a test/charge
+  chargeId   String?
+  paidCharge Charge?     @relation("ChargePaymentInvoices", fields: [chargeId], references: [id])
 
   @@index([studentId])
+  @@index([chargeId])
 }
 
 // How one specific lesson got settled — linked to an Invoice, or (for
@@ -255,8 +259,11 @@ model Charge {
   startTime DateTime
   endTime   DateTime
   amount    Int
-  invoiceId String?    @unique
-  invoice   Invoice?   @relation(fields: [invoiceId], references: [id])
+  invoiceId String?    @unique // the FIRST invoice paying this charge (kept for older rows)
+  invoice   Invoice?   @relation("ChargeFirstInvoice", fields: [invoiceId], references: [id])
+  // Every invoice paying this charge — a test can be paid in parts, like a
+  // lesson. Older rows only have invoiceId; lib/chargePayments.ts merges both.
+  paymentInvoices Invoice[] @relation("ChargePaymentInvoices")
   calendarEventId String?
   passed    Boolean?   // for a practical test: true=עבר, false=נכשל, null=still unknown
   createdAt DateTime   @default(now())

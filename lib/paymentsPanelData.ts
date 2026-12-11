@@ -1,5 +1,6 @@
 import { prisma } from './prisma'
 import { getStudentBalance } from './balance'
+import { CHARGE_INVOICES, chargeInvoices, chargePaid, chargeRemaining } from './chargePayments'
 
 // Everything StudentPaymentsPanel needs for one student — shared between
 // the student History page (server component) and the calendar's payments
@@ -18,7 +19,7 @@ export async function getStudentPaymentsPanelData(studentId: string) {
 
   const now = new Date()
 
-  const [invoices, balance, pendingCharges, allCharges, manualLessonRecords] = await Promise.all([
+  const [invoices, balance, allCharges, manualLessonRecords] = await Promise.all([
     prisma.invoice.findMany({
       where: { studentId },
       include: { payments: true },
@@ -32,16 +33,12 @@ export async function getStudentPaymentsPanelData(studentId: string) {
     // charge for a scheduled test ahead of time (e.g. to collect payment
     // up front); it just isn't counted as owed (lib/debt.ts) until it's
     // actually happened.
-    prisma.charge.findMany({
-      where: { studentId, invoiceId: null },
-      orderBy: { startTime: 'desc' },
-    }),
     // Every test, paid or not — for the history table. (pendingCharges above
     // is only the unpaid ones, which is what the payment panel needs; a test
     // used to vanish from the student's page entirely once it was paid.)
     prisma.charge.findMany({
       where: { studentId },
-      include: { invoice: { select: { invoiceNumber: true, invoiceUrl: true } } },
+      include: CHARGE_INVOICES,
       orderBy: { startTime: 'desc' },
     }),
     prisma.manualLessonRecord.findMany({ where: { studentId }, orderBy: { date: 'asc' } }),
@@ -140,16 +137,21 @@ export async function getStudentPaymentsPanelData(studentId: string) {
       startTime: c.startTime,
       endTime: c.endTime,
       amount: c.amount,
-      paid: !!c.invoiceId,
+      paidSoFar: chargePaid(c),
+      paid: chargeRemaining(c) <= 0,
       passed: c.passed,
-      invoiceNumber: c.invoice?.invoiceNumber ?? null,
-      invoiceUrl: c.invoice?.invoiceUrl ?? null,
+      invoiceNumber: chargeInvoices(c).map(i => i.invoiceNumber).filter(Boolean).join(', ') || null,
+      invoiceUrl: chargeInvoices(c)[0]?.invoiceUrl ?? null,
     })),
-    pendingCharges: pendingCharges.map(c => ({
+    // Tests not yet fully paid (a partly-paid one stays, for the rest).
+    // `amount` is what's still owed — the suggested payment.
+    pendingCharges: allCharges.filter(c => chargeRemaining(c) > 0).sort((a, b) => b.startTime.getTime() - a.startTime.getTime()).map(c => ({
       id: c.id,
       label: CHARGE_LABELS[c.type] ?? c.type,
       startTime: c.startTime.toISOString(),
-      amount: c.amount,
+      amount: chargeRemaining(c),
+      fullAmount: c.amount,
+      paidSoFar: chargePaid(c),
     })),
     invoices: invoices.map(inv => ({
       id: inv.id, amount: inv.amount, method: inv.method, reference: inv.reference,

@@ -38,9 +38,10 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
   const { id } = await params
-  const charge = await prisma.charge.findUnique({ where: { id } })
+  const charge = await prisma.charge.findUnique({ where: { id }, include: { _count: { select: { paymentInvoices: true } } } })
   if (!charge) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-  if (charge.invoiceId) {
+  // Any payment at all (even a partial one) means there's an invoice for it
+  if (charge.invoiceId || charge._count.paymentInvoices > 0) {
     return NextResponse.json({ error: 'לא ניתן למחוק — כבר הופקה עבורו חשבונית' }, { status: 409 })
   }
   if (charge.calendarEventId) {

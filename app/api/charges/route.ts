@@ -5,6 +5,7 @@ import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { createChargeCalendarEvent } from '@/lib/calendar'
+import { CHARGE_INVOICES, chargeInvoices, chargePaid, chargeRemaining } from '@/lib/chargePayments'
 
 const VALID_TYPES = ['PRACTICAL_TEST', 'INTERNAL_TEST']
 
@@ -16,11 +17,17 @@ export async function GET() {
   const charges = await prisma.charge.findMany({
     include: {
       student: { select: { id: true, name: true, phone: true } },
-      invoice: { select: { id: true, amount: true, invoiceUrl: true } },
+      ...CHARGE_INVOICES,
     },
     orderBy: { startTime: 'desc' },
   })
-  return NextResponse.json(charges)
+  // A test can be paid in parts — expose what's paid, not just "has an invoice"
+  return NextResponse.json(charges.map(c => ({
+    ...c,
+    paidAmount: chargePaid(c),
+    fullyPaid: chargeRemaining(c) <= 0,
+    invoiceUrl: chargeInvoices(c)[0]?.invoiceUrl ?? null,
+  })))
 }
 
 export async function POST(req: NextRequest) {

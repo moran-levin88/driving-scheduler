@@ -1,4 +1,5 @@
 import type { GroupedLesson } from './groupLessons'
+import { chargeSurplus } from './chargePayments'
 
 // A lesson can be paid with more than it costs (the instructor types a bigger
 // amount). That surplus used to vanish: debt just floored at 0 and the
@@ -35,8 +36,8 @@ export function lessonOverpayment(pricePer20Min: number | null, lessons: Grouped
 }
 
 // A test (Charge) has a fixed price; if the student paid more than that and
-// the instructor recorded the full amount received, the invoice is bigger than
-// the charge — the difference is credit, same as a lesson overpayment.
-export function chargeOverpayment(charges: { amount: number; invoice: { amount: number } | null }[]): number {
-  return charges.reduce((sum, c) => sum + (c.invoice ? Math.max(0, c.invoice.amount - c.amount) : 0), 0)
+// the instructor recorded the full amount received, the invoices add up to
+// more than the charge — the difference is credit, same as a lesson overpayment.
+export function chargeOverpayment(charges: Parameters<typeof chargeSurplus>[0][]): number {
+  return charges.reduce((sum, c) => sum + chargeSurplus(c), 0)
 }

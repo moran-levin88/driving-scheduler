@@ -6,6 +6,7 @@ import { computeDebt } from '@/lib/debt'
 import { getDefaultVehicle } from '@/lib/vehicle'
 import { INSTRUCTOR_NAME, INSTRUCTOR_LICENSE_NUMBER } from '@/lib/instructorInfo'
 import DownloadPdfButton from '@/components/DownloadPdfButton'
+import { CHARGE_INVOICES, chargeInvoices, chargePaid, chargeRemaining } from '@/lib/chargePayments'
 
 type Row = {
   date: Date
@@ -32,7 +33,7 @@ export default async function StudentCardPage({ params }: { params: Promise<{ st
           orderBy: { availability: { startTime: 'asc' } },
         },
         manualLessonRecords: { orderBy: { date: 'asc' } },
-        charges: { include: { invoice: { select: { invoiceNumber: true } } } },
+        charges: { include: CHARGE_INVOICES },
       },
     }),
     getDefaultVehicle(),
@@ -80,10 +81,11 @@ export default async function StudentCardPage({ params }: { params: Promise<{ st
     lessonUnits: 0,
     price: c.amount,
     discountAmount: 0,
-    amountPaid: c.invoiceId ? c.amount : null,
-    // Only owed once it has actually happened (same rule as the debt total)
-    remaining: c.invoiceId ? 0 : (c.startTime <= now ? c.amount : null),
-    invoiceNumber: c.invoice?.invoiceNumber ?? null,
+    amountPaid: chargePaid(c) > 0 ? chargePaid(c) : null,
+    // Only owed once it has actually happened (same rule as the debt total);
+    // a partly-paid test still owes the rest
+    remaining: chargeRemaining(c) <= 0 ? 0 : (c.startTime <= now ? chargeRemaining(c) : null),
+    invoiceNumber: chargeInvoices(c).map(i => i.invoiceNumber).filter(Boolean).join(', ') || null,
     testLabel: c.type === 'PRACTICAL_TEST' ? 'מבחן מעשי' : 'טסט פנימי',
   }))
   const allRows = [...bookingRows, ...manualRows, ...testRows].sort((a, b) => a.date.getTime() - b.date.getTime())
@@ -104,8 +106,8 @@ export default async function StudentCardPage({ params }: { params: Promise<{ st
   // never appear as rows here.
   const totalRemaining = allRows.reduce((sum, r) => sum + (r.remaining ?? 0), 0)
   const unpaidChargesTotal = student.charges
-    .filter(c => !c.invoiceId && c.startTime <= now)
-    .reduce((sum, c) => sum + c.amount, 0)
+    .filter(c => c.startTime <= now)
+    .reduce((sum, c) => sum + chargeRemaining(c), 0)
   const totalDebt = computeDebt({
     pricePer20Min: student.pricePer20Min,
     previousPlatformDebt: student.previousPlatformDebt,

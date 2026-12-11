@@ -7,7 +7,8 @@ export type PayableLesson = {
   firstBookingId: string; startTime: string; endTime: string; paidSoFar: number
   discountAmount: number; discountReason: string | null
 }
-export type PendingCharge = { id: string; label: string; startTime: string; amount: number }
+// amount = what's still owed (a test can be paid in parts)
+export type PendingCharge = { id: string; label: string; startTime: string; amount: number; fullAmount?: number; paidSoFar?: number }
 
 type UnifiedItem =
   | { kind: 'lesson'; key: string; lesson: PayableLesson }
@@ -416,7 +417,13 @@ export default function PayableItemsPanel({
       }
 
       setPaidIds(prev => new Set([...prev, ...lessonKeys.map(k => k.slice(7))]))
-      setChargesList(prev => prev.filter(c => !chargeKeys.includes(`charge:${c.id}`)))
+      // A partly-paid test stays in the list with what's still owed
+      setChargesList(prev => prev.flatMap(c => {
+        if (!chargeKeys.includes(`charge:${c.id}`)) return [c]
+        const paidNow = Number(amounts[`charge:${c.id}`]) || 0
+        const left = c.amount - paidNow
+        return left > 0 ? [{ ...c, amount: left, paidSoFar: (c.paidSoFar ?? 0) + paidNow }] : []
+      }))
       if (method === 'BALANCE') setBalance(b => b - total)
       // (the surplus on a test is credited the same way as on a lesson)
       const addedToBalance = excessTotal > 0 && method !== 'BALANCE' ? ` ₪${excessTotal} נוספו ליתרת התלמיד.` : ''
@@ -590,7 +597,10 @@ export default function PayableItemsPanel({
                           )}
                         </>
                       ) : item.kind === 'charge' ? (
-                        <>{item.charge.label} — {new Date(item.charge.startTime).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}</>
+                        <>
+                          {item.charge.label} — {new Date(item.charge.startTime).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}
+                          {(item.charge.paidSoFar ?? 0) > 0 && <span className="text-amber-600"> — שולם ₪{item.charge.paidSoFar} חלקית</span>}
+                        </>
                       ) : (
                         <>חוב מהפלטפורמה הקודמת</>
                       )}

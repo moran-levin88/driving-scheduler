@@ -1,6 +1,7 @@
 import { prisma } from './prisma'
 import { groupBookingsIntoLessons } from './groupLessons'
 import { lessonOverpayment, chargeOverpayment } from './overpayment'
+import { CHARGE_INVOICES } from './chargePayments'
 
 // A student's prepaid credit, always computed fresh — never stored — so it
 // can't drift: deposits add to it, lessons settled with method BALANCE
@@ -26,8 +27,8 @@ export async function getStudentBalance(studentId: string): Promise<number> {
       },
     }),
     prisma.charge.findMany({
-      where: { studentId, invoiceId: { not: null } },
-      select: { amount: true, invoice: { select: { amount: true } } },
+      where: { studentId },
+      select: { amount: true, ...CHARGE_INVOICES },
     }),
   ])
   const overpaid = lessonOverpayment(student?.pricePer20Min ?? null, groupBookingsIntoLessons(bookings)) + chargeOverpayment(paidCharges)

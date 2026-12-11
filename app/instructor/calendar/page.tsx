@@ -61,7 +61,8 @@ type ChargeItem = {
   endTime: Date
   amount: number
   invoiceUrl: string | null
-  paid: boolean
+  paid: boolean // fully paid
+  paidAmount: number // a test can be paid in parts
   passed: boolean | null
 }
 
@@ -232,8 +233,9 @@ export default function CalendarPage() {
           startTime: new Date(c.startTime),
           endTime: new Date(c.endTime),
           amount: c.amount,
-          invoiceUrl: c.invoice?.invoiceUrl ?? null,
-          paid: !!c.invoice,
+          invoiceUrl: c.invoiceUrl ?? null,
+          paid: !!c.fullyPaid,
+          paidAmount: c.paidAmount ?? 0,
           passed: c.passed ?? null,
         })))
       }
@@ -1410,6 +1412,9 @@ export default function CalendarPage() {
               </div>
             ) : (
               <div className="bg-green-50 rounded-xl p-3 mb-3">
+                {chargeModal.charge.paidAmount > 0 && (
+                  <p className="text-sm text-amber-700 mb-1">שולם חלקית: ₪{chargeModal.charge.paidAmount} מתוך ₪{chargeModal.charge.amount}</p>
+                )}
                 <p className="text-sm text-gray-700 mb-2">
                   {modalStudentDebt == null ? 'טוען יתרה לתשלום...'
                     : modalStudentDebt > 0 ? `יתרה לתשלום: ₪${modalStudentDebt}`
@@ -1445,7 +1450,7 @@ export default function CalendarPage() {
               )
             )}
 
-            {!chargeModal.charge.paid && (
+            {chargeModal.charge.paidAmount === 0 && (
               <button onClick={handleDeleteCharge} disabled={chargeModal.deleting}
                 className="w-full text-red-400 text-sm py-1.5 hover:text-red-600 disabled:opacity-50 mb-1">
                 {chargeModal.deleting ? 'מוחק...' : 'מחק אירוע'}

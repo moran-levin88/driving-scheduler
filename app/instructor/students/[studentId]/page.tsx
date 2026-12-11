@@ -92,7 +92,9 @@ export default async function StudentHistoryPage({ params }: { params: Promise<{
                       <td className="px-6 py-4 whitespace-nowrap">
                         {t.paid
                           ? <span className="text-xs text-green-700">✓ שולם (₪{t.amount})</span>
-                          : <span className="text-xs text-gray-400">טרם שולם (₪{t.amount})</span>}
+                          : t.paidSoFar > 0
+                            ? <span className="text-xs text-amber-600">שולם חלקית (₪{t.paidSoFar} מתוך ₪{t.amount})</span>
+                            : <span className="text-xs text-gray-400">טרם שולם (₪{t.amount})</span>}
                       </td>
                       <td className="px-6 py-4 whitespace-nowrap"></td>
                     </tr>

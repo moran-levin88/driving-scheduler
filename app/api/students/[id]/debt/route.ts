@@ -6,6 +6,7 @@ import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
 import { groupBookingsIntoLessons } from '@/lib/groupLessons'
 import { computeDebt } from '@/lib/debt'
+import { CHARGE_INVOICES, chargeRemaining } from '@/lib/chargePayments'
 
 // Lightweight single-student figures — used by the calendar's lesson and
 // test click-modals: "what does this student owe in total" (rather than
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
         bookings: {
           include: { availability: true, payments: { select: { amount: true } } },
         },
-        charges: { where: { invoiceId: null, startTime: { lte: now } }, select: { amount: true } },
+        charges: { where: { startTime: { lte: now } }, select: { amount: true, ...CHARGE_INVOICES } },
       },
     }),
     prisma.manualLessonRecord.aggregate({ where: { studentId: id }, _sum: { lessons: true } }),
@@ -40,7 +41,8 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!student) return NextResponse.json({ error: 'תלמיד לא נמצא' }, { status: 404 })
 
   const lessons = groupBookingsIntoLessons(student.bookings)
-  const unpaidChargesTotal = student.charges.reduce((sum, c) => sum + c.amount, 0)
+  // A partly-paid test still owes the rest
+  const unpaidChargesTotal = student.charges.reduce((sum, c) => sum + chargeRemaining(c), 0)
   const debt = computeDebt({
     pricePer20Min: student.pricePer20Min,
     previousPlatformDebt: student.previousPlatformDebt,
