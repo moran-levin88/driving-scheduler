@@ -11,6 +11,7 @@ import { getStudentBalance } from '@/lib/balance'
 import { splitIntoLessonLines } from '@/lib/lessonLabel'
 import { lessonPriceOf, excessOver } from '@/lib/overpayment'
 import { notifyInvoiceFailed } from '@/lib/invoiceAlert'
+import { CHARGE_INVOICES, chargeRemaining, chargeLineDescription } from '@/lib/chargePayments'
 
 const METHODS = ['CASH', 'BIT', 'PAYBOX', 'BANK_TRANSFER', 'BALANCE', 'EXTERNAL'] as const
 
@@ -20,10 +21,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
-  const { items, method, reference, paidAt, note } = await req.json()
+  const body = await req.json()
+  const { method, reference, paidAt, note } = body
+  const items: { bookingId: string; amount: number }[] = Array.isArray(body.items) ? body.items : []
+  // Tests (practical/internal) paid together with the lessons — all on ONE
+  // invoice, each with its own line
+  const chargeItems: { chargeId: string; amount: number }[] = Array.isArray(body.charges) ? body.charges : []
 
-  if (!Array.isArray(items) || items.length === 0) {
-    return NextResponse.json({ error: 'לא נבחרו שיעורים' }, { status: 400 })
+  if (items.length === 0 && chargeItems.length === 0) {
+    return NextResponse.json({ error: 'לא נבחרו פריטים לתשלום' }, { status: 400 })
+  }
+  if (chargeItems.length > 0 && (method === 'BALANCE' || method === 'EXTERNAL')) {
+    return NextResponse.json({ error: 'מבחן לא ניתן לשלם מהיתרה או לסמן כשולם בפלטפורמה הקודמת' }, { status: 400 })
+  }
+  for (const c of chargeItems) {
+    if (!c.chargeId || !Number.isFinite(c.amount) || c.amount <= 0) {
+      return NextResponse.json({ error: 'סכום לא תקין' }, { status: 400 })
+    }
   }
   if (!METHODS.includes(method)) {
     return NextResponse.json({ error: 'אמצעי תשלום לא תקין' }, { status: 400 })
@@ -49,12 +63,29 @@ export async function POST(req: NextRequest) {
     resolved.push({ first: result.first, slots, amount: it.amount })
   }
 
-  const studentId = resolved[0].first.studentId
-  if (resolved.some(r => r.first.studentId !== studentId)) {
-    return NextResponse.json({ error: 'כל השיעורים חייבים להיות של אותו תלמיד' }, { status: 400 })
+  const charges = await Promise.all(chargeItems.map(c =>
+    prisma.charge.findUnique({ where: { id: c.chargeId }, include: CHARGE_INVOICES })))
+  if (charges.some(c => !c)) return NextResponse.json({ error: 'אירוע לא נמצא' }, { status: 404 })
+  const resolvedCharges = charges.map((c, i) => ({ charge: c!, amount: chargeItems[i].amount }))
+
+  const studentId = resolved[0]?.first.studentId ?? resolvedCharges[0].charge.studentId
+  if (resolved.some(r => r.first.studentId !== studentId) || resolvedCharges.some(r => r.charge.studentId !== studentId)) {
+    return NextResponse.json({ error: 'כל הפריטים חייבים להיות של אותו תלמיד' }, { status: 400 })
   }
 
-  const student = resolved[0].first.student
+  const student = resolved[0]?.first.student
+    ?? await prisma.user.findUnique({ where: { id: studentId }, select: { name: true, email: true, idNumber: true, pricePer20Min: true } })
+  if (!student) return NextResponse.json({ error: 'תלמיד לא נמצא' }, { status: 404 })
+
+  // A test can be paid in parts too — only block one that's fully paid; any
+  // amount beyond what's still owed on it is credit, like a lesson's.
+  const chargeExcess = resolvedCharges.map(r => {
+    const remaining = chargeRemaining(r.charge)
+    return remaining <= 0 ? -1 : Math.max(0, r.amount - remaining)
+  })
+  if (chargeExcess.some(x => x < 0)) {
+    return NextResponse.json({ error: 'אחד המבחנים כבר שולם במלואו' }, { status: 409 })
+  }
 
   // A lesson can be settled across more than one payment (e.g. partial now,
   // the rest later) — only block when it's already fully paid. With no
@@ -83,12 +114,12 @@ export async function POST(req: NextRequest) {
     const price = lessonPriceOf(student.pricePer20Min, r.slots, r.first.discountAmount)
     return excessOver(r.amount, price, paidByBooking.get(r.first.id) ?? 0)
   })
-  const totalExcess = method === 'EXTERNAL' ? 0 : excessByItem.reduce((a, b) => a + b, 0)
+  const totalExcess = method === 'EXTERNAL' ? 0 : excessByItem.reduce((a, b) => a + b, 0) + chargeExcess.reduce((a, b) => a + b, 0)
   if (method === 'BALANCE' && totalExcess > 0) {
     return NextResponse.json({ error: 'לא ניתן לנכות מהיתרה יותר ממה שנשאר לשלם על השיעור' }, { status: 400 })
   }
 
-  const total = resolved.reduce((sum, r) => sum + r.amount, 0)
+  const total = resolved.reduce((sum, r) => sum + r.amount, 0) + resolvedCharges.reduce((sum, r) => sum + r.amount, 0)
   const paidAtDate = paidAt ? new Date(paidAt) : new Date()
 
   // BALANCE draws down the student's prepaid credit; EXTERNAL just records
@@ -123,9 +154,14 @@ export async function POST(req: NextRequest) {
     if (!noteText || ri !== 0) return segments
     return segments.map((s, i) => i === 0 ? { ...s, description: `${s.description} — ${noteText}` } : s)
   })
+  const chargeLines = resolvedCharges.map((r, i) => ({
+    description: chargeLineDescription(r.charge),
+    amount: r.amount - chargeExcess[i],
+  }))
+  const itemLines = [...lessonLines, ...chargeLines]
   const lines = totalExcess > 0
-    ? [...lessonLines, { description: 'יתרה — הפקדה לשיעורים הבאים', amount: totalExcess }]
-    : lessonLines
+    ? [...itemLines, { description: 'יתרה — הפקדה לשיעורים הבאים', amount: totalExcess }]
+    : itemLines
 
   // Always create the Invoice row (even if the Morning call below fails) so
   // the money is on record and retryable via /api/invoices/[id]/retry.
@@ -161,11 +197,18 @@ export async function POST(req: NextRequest) {
     await notifyInvoiceFailed(student.name, invoiceError ?? '')
   }
 
-  const payments = await prisma.$transaction(
-    resolved.map(r => prisma.payment.create({
-      data: { bookingId: r.first.id, studentId, amount: r.amount, method, invoiceId: invoice.id, paidAt: paidAtDate },
-    }))
-  )
+  const [payments] = await Promise.all([
+    prisma.$transaction(
+      resolved.map(r => prisma.payment.create({
+        data: { bookingId: r.first.id, studentId, amount: r.amount, method, invoiceId: invoice.id, paidAt: paidAtDate },
+      }))
+    ),
+    prisma.$transaction(
+      resolvedCharges.map(r => prisma.chargePayment.create({
+        data: { chargeId: r.charge.id, invoiceId: invoice.id, amount: r.amount },
+      }))
+    ),
+  ])
 
   const finalInvoice = await prisma.invoice.findUnique({ where: { id: invoice.id } })
   return NextResponse.json(

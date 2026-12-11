@@ -355,35 +355,16 @@ export default function PayableItemsPanel({
     try {
       let anyError: string | null = null
 
-      if (lessonKeys.length > 0) {
+      // Lessons and tests selected together go on ONE invoice, with a
+      // separate line for each lesson and each test
+      if (lessonKeys.length > 0 || chargeKeys.length > 0) {
         const res = await fetch('/api/bookings/group/payment', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             items: lessonKeys.map(k => ({ bookingId: k.slice(7), amount: Number(amounts[k]) })),
+            charges: chargeKeys.map(k => ({ chargeId: k.slice(7), amount: Number(amounts[k]) })),
             method, reference, paidAt: new Date(payDate).toISOString(), note: payNote,
-          }),
-        })
-        const data = await res.json().catch(() => ({}))
-        if (res.ok || res.status === 207) {
-          if (data.invoiceError) anyError = data.invoiceError
-        } else {
-          setPayResult(data.error || 'שגיאה')
-          setPaying(false)
-          return
-        }
-      }
-
-      // Each test event gets its own invoice — paid one at a time, in order.
-      for (const key of chargeKeys) {
-        const chargeId = key.slice(7)
-        const charge = chargesList.find(c => c.id === chargeId)
-        const res = await fetch(`/api/students/${studentId}/charge`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            description: charge?.label ?? 'אירוע', amount: Number(amounts[key]),
-            method, reference, paidAt: new Date(payDate).toISOString(), chargeId,
           }),
         })
         const data = await res.json().catch(() => ({}))

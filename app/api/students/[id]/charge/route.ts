@@ -7,7 +7,7 @@ import { prisma } from '@/lib/prisma'
 import { createInvoice, type PaymentMethodForInvoice } from '@/lib/morning'
 import { sendInvoiceToStudent } from '@/lib/email'
 import { notifyInvoiceFailed } from '@/lib/invoiceAlert'
-import { CHARGE_INVOICES, chargeRemaining } from '@/lib/chargePayments'
+import { CHARGE_INVOICES, chargeRemaining, chargeLineDescription } from '@/lib/chargePayments'
 
 const CHARGE_METHODS: PaymentMethodForInvoice[] = ['CASH', 'BIT', 'PAYBOX', 'BANK_TRANSFER']
 
@@ -42,26 +42,25 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
   // what's still owed turns the surplus into the student's prepaid credit
   // (derived in lib/balance.ts) and is its own "יתרה" line on the same invoice.
   let excess = 0
-  let firstPaymentOfCharge = false
+  let chargeLine: string | null = null
   if (chargeId) {
     const charge = await prisma.charge.findUnique({ where: { id: chargeId }, include: CHARGE_INVOICES })
     if (!charge || charge.studentId !== id) return NextResponse.json({ error: 'אירוע לא נמצא' }, { status: 404 })
     const remaining = chargeRemaining(charge)
     if (remaining <= 0) return NextResponse.json({ error: 'האירוע כבר שולם במלואו' }, { status: 409 })
     excess = Math.max(0, amount - remaining)
-    firstPaymentOfCharge = !charge.invoiceId
+    chargeLine = chargeLineDescription(charge)
   }
 
   const paidAtDate = paidAt ? new Date(paidAt) : new Date()
 
   const invoice = await prisma.invoice.create({
-    data: { studentId: id, amount, method, reference: reference || null, paidAt: paidAtDate, description: desc, chargeId: chargeId || null },
+    data: { studentId: id, amount, method, reference: reference || null, paidAt: paidAtDate, description: desc },
   })
 
-  // Charge.invoiceId keeps pointing at the first payment (older code and rows
-  // rely on it); every payment, first included, is linked via Invoice.chargeId.
-  if (chargeId && firstPaymentOfCharge) {
-    await prisma.charge.update({ where: { id: chargeId }, data: { invoiceId: invoice.id } })
+  // The test's share of this invoice (see the ChargePayment model)
+  if (chargeId) {
+    await prisma.chargePayment.create({ data: { chargeId, invoiceId: invoice.id, amount } })
   }
 
   // The money's already in hand once the instructor confirms it — the debt
@@ -83,8 +82,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ id:
     const created = await createInvoice({
       student: { name: student.name, email: student.email, idNumber: student.idNumber },
       lines: excess > 0
-        ? [{ description: desc, amount: amount - excess }, { description: 'יתרה — הפקדה לשיעורים הבאים', amount: excess }]
-        : [{ description: desc, amount }],
+        ? [{ description: chargeLine ?? desc, amount: amount - excess }, { description: 'יתרה — הפקדה לשיעורים הבאים', amount: excess }]
+        : [{ description: chargeLine ?? desc, amount }],
       method,
       paidAt: paidAtDate,
       reference: reference || undefined,

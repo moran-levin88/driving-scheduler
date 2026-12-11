@@ -214,6 +214,7 @@ model Invoice {
   // Set on every invoice that pays (part of) a test/charge
   chargeId   String?
   paidCharge Charge?     @relation("ChargePaymentInvoices", fields: [chargeId], references: [id])
+  chargePayments ChargePayment[]
 
   @@index([studentId])
   @@index([chargeId])
@@ -264,6 +265,9 @@ model Charge {
   // Every invoice paying this charge — a test can be paid in parts, like a
   // lesson. Older rows only have invoiceId; lib/chargePayments.ts merges both.
   paymentInvoices Invoice[] @relation("ChargePaymentInvoices")
+  // How much of which invoice went to this test — one invoice can pay lessons
+  // and tests together, so the invoice total alone doesn't say it
+  chargePayments ChargePayment[]
   calendarEventId String?
   passed    Boolean?   // for a practical test: true=עבר, false=נכשל, null=still unknown
   createdAt DateTime   @default(now())
@@ -349,4 +353,21 @@ model FuelPurchase {
   createdAt DateTime @default(now())
 
   @@index([vehicleId, date])
+}
+
+// One test's share of an invoice (an invoice can pay lessons and tests
+// together — lessons get Payment rows, tests get these). `amount` is what was
+// typed for this test; anything beyond what was still owed on it counts as the
+// student's prepaid credit (lib/chargePayments.ts, lib/overpayment.ts).
+model ChargePayment {
+  id        String   @id @default(cuid())
+  chargeId  String
+  charge    Charge   @relation(fields: [chargeId], references: [id])
+  invoiceId String
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id])
+  amount    Int
+  createdAt DateTime @default(now())
+
+  @@index([chargeId])
+  @@index([invoiceId])
 }

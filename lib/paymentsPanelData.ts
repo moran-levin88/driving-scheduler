@@ -22,7 +22,7 @@ export async function getStudentPaymentsPanelData(studentId: string) {
   const [invoices, balance, allCharges, manualLessonRecords] = await Promise.all([
     prisma.invoice.findMany({
       where: { studentId },
-      include: { payments: true },
+      include: { payments: true, chargePayments: { include: { charge: { select: { type: true } } } } },
       orderBy: { paidAt: 'desc' },
     }),
     getStudentBalance(studentId),
@@ -158,6 +158,12 @@ export async function getStudentPaymentsPanelData(studentId: string) {
       paidAt: inv.paidAt.toISOString(), isDeposit: inv.isDeposit, description: inv.description,
       invoiceId: inv.invoiceId, invoiceUrl: inv.invoiceUrl,
       lessonCount: inv.payments.length,
+      // What the invoice covers, e.g. "2 שיעורים + מבחן מעשי" — one invoice
+      // can pay lessons and tests together
+      covers: [
+        ...(inv.payments.length === 1 ? ['שיעור'] : inv.payments.length > 1 ? [`${inv.payments.length} שיעורים`] : []),
+        ...inv.chargePayments.map(cp => CHARGE_LABELS[cp.charge.type] ?? cp.charge.type),
+      ].join(' + ') || null,
     })),
   }
 }

@@ -6,6 +6,7 @@ type InvoiceRow = {
   paidAt: string; isDeposit: boolean; description: string | null
   invoiceId: string | null; invoiceUrl: string | null
   lessonCount: number
+  covers?: string | null // e.g. "2 שיעורים + מבחן מעשי"
 }
 
 const METHOD_LABELS: Record<string, string> = {
@@ -71,7 +72,7 @@ export default function StudentPaymentsPanel({ invoices }: { invoices: InvoiceRo
                   <td className="px-6 py-4 whitespace-nowrap">{new Date(inv.paidAt).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}</td>
                   <td className="px-6 py-4 font-medium whitespace-nowrap">₪{inv.amount}</td>
                   <td className="px-6 py-4 text-gray-600 whitespace-nowrap">{METHOD_LABELS[inv.method]}</td>
-                  <td className="px-6 py-4 text-gray-600 whitespace-nowrap">{inv.isDeposit ? 'הפקדה' : inv.description || `${inv.lessonCount} שיעורים`}</td>
+                  <td className="px-6 py-4 text-gray-600 whitespace-nowrap">{inv.isDeposit ? 'הפקדה' : inv.covers || inv.description || `${inv.lessonCount} שיעורים`}</td>
                   <td className="px-6 py-4 text-gray-600 whitespace-nowrap">{inv.reference || '—'}</td>
                   <td className="px-6 py-4 whitespace-nowrap">
                     {inv.invoiceUrl ? (
