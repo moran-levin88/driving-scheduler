@@ -252,6 +252,20 @@ export default function StudentsPage() {
     }
   }
 
+  async function deletePermanently(id: string, name: string) {
+    if (!confirm(`למחוק את החשבון של ${name} לצמיתות?\nלא ניתן לשחזר. אפשרי רק לחשבון בלי שיעורים, תשלומים או מבחנים.`)) return
+    const res = await fetch('/api/students', {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ studentId: id, permanent: true }),
+    })
+    if (res.ok) {
+      setInactiveStudents(prev => prev?.filter(s => s.id !== id) ?? null)
+    } else {
+      alert((await res.json().catch(() => ({}))).error || 'שגיאה')
+    }
+  }
+
   async function toggleRestriction(id: string, current: boolean) {
     setTogglingId(id)
     const res = await fetch(`/api/students/${id}`, {
@@ -912,6 +926,10 @@ export default function StudentsPage() {
                       <button onClick={() => reactivateStudent(s.id)} disabled={reactivatingId === s.id}
                         className="text-sm bg-green-50 text-green-700 px-3 py-1.5 rounded-lg hover:bg-green-100 transition disabled:opacity-50">
                         {reactivatingId === s.id ? '...' : '↩️ הפעל מחדש'}
+                      </button>
+                      <button onClick={() => deletePermanently(s.id, s.name)}
+                        className="text-sm bg-red-50 text-red-600 px-3 py-1.5 rounded-lg hover:bg-red-100 transition">
+                        🗑 מחק לצמיתות
                       </button>
                     </div>
                   </div>

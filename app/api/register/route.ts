@@ -5,10 +5,11 @@ import { prisma } from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
 import { logSecurityEvent } from '@/lib/securityLog'
 import { isHebrewName } from '@/lib/hebrewName'
+import { findDuplicateStudent, normalizeEmail } from '@/lib/duplicateStudent'
 
 export async function POST(req: NextRequest) {
   const { firstName, lastName, email: rawEmail, phone, password, idNumber, dateOfBirth, address, agreedToPrivacy } = await req.json()
-  const email = rawEmail?.toLowerCase()
+  const email = normalizeEmail(rawEmail)
 
   if (!firstName || !lastName || !email || !password || !idNumber || !dateOfBirth) {
     return NextResponse.json({ error: 'יש למלא את כל השדות' }, { status: 400 })
@@ -38,11 +39,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'כתובת האימייל כבר רשומה במערכת' }, { status: 409 })
   }
 
-  if (phone) {
-    const existingPhone = await prisma.user.findFirst({ where: { phone } })
-    if (existingPhone) {
-      return NextResponse.json({ error: 'מספר הטלפון כבר רשום במערכת' }, { status: 409 })
-    }
+  // Same phone or ID number = same person, even under another e-mail (and
+  // even if that account is inactive — the instructor reactivates it instead)
+  if (await findDuplicateStudent({ email, phone, idNumber })) {
+    return NextResponse.json({ error: 'כבר קיים חשבון עם הטלפון או תעודת הזהות האלה — אין צורך להירשם שוב, פנו למורה' }, { status: 409 })
   }
 
   const hash = await bcrypt.hash(password, 12)

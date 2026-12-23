@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
+import { findDuplicateStudent, normalizeEmail, normalizePhone, normalizeIdNumber } from '@/lib/duplicateStudent'
 
 export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await getServerSession(authOptions)
@@ -109,6 +110,17 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ error: 'סכום חוב לא תקין' }, { status: 400 })
     }
     data.previousPlatformDebt = Math.round(raw)
+  }
+
+  const current = await prisma.user.findUnique({ where: { id }, select: { email: true, phone: true, idNumber: true } })
+  const changed = {
+    email: data.email && normalizeEmail(data.email) !== normalizeEmail(current?.email) ? data.email : null,
+    phone: data.phone && normalizePhone(data.phone) !== normalizePhone(current?.phone) ? data.phone : null,
+    idNumber: data.idNumber && normalizeIdNumber(data.idNumber) !== normalizeIdNumber(current?.idNumber) ? data.idNumber : null,
+  }
+  const duplicate = await findDuplicateStudent(changed, id)
+  if (duplicate) {
+    return NextResponse.json({ error: `הפרטים האלה כבר שייכים לתלמיד אחר: ${duplicate.name}${duplicate.archivedAt ? ' (לא פעיל)' : ''}` }, { status: 409 })
   }
 
   try {
