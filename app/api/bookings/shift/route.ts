@@ -33,10 +33,9 @@ export async function POST(req: NextRequest) {
   tomorrow.setDate(tomorrow.getDate() + 1)
   tomorrow.setHours(0, 0, 0, 0)
 
-  // Precise single-lesson shifts (from the calendar) may target lessons later today;
-  // bulk shifts only apply from tomorrow onwards.
-  const cutoff = usePrecise ? now : tomorrow
-
+  // Bulk shifts only apply from tomorrow onwards. A precise shift of a single
+  // lesson (from the calendar) works on any lesson, including one whose time has
+  // already passed — the instructor records when it actually took place.
   const bookings = await prisma.booking.findMany({
     where: { id: { in: bookingIds }, status: 'APPROVED' },
     include: { student: true, availability: true },
@@ -49,7 +48,7 @@ export async function POST(req: NextRequest) {
   const groups: Group[] = []
 
   for (const b of bookings) {
-    if (new Date(b.availability.startTime) < cutoff) continue
+    if (!usePrecise && new Date(b.availability.startTime) < tomorrow) continue
     const last = groups[groups.length - 1]
     const prev = last?.bookings[last.bookings.length - 1]
     if (
@@ -121,9 +120,12 @@ export async function POST(req: NextRequest) {
       ...first,
       availability: { ...first.availability, startTime: newStart, endTime: newEnd },
     }
-    sendBookingShifted(emailBooking as any, oldStart, oldEnd).catch(err =>
-      console.error('Shift email failed:', err)
-    )
+    // Correcting the time of a lesson that already started needs no e-mail
+    if (oldStart > now || newStart > now) {
+      sendBookingShifted(emailBooking as any, oldStart, oldEnd).catch(err =>
+        console.error('Shift email failed:', err)
+      )
+    }
   }
 
   if (groups.length === 0) {
