@@ -34,6 +34,12 @@ export async function POST(req: NextRequest) {
         if (slots.length !== availabilityIds.length || slots.some(s => s.isBooked || s.isBlocked)) {
           throw new Error('SLOT_UNAVAILABLE')
         }
+        const ranges = slots.map(s => ({ startTime: { lt: s.endTime }, endTime: { gt: s.startTime } }))
+        const [lesson, test] = await Promise.all([
+          tx.booking.findFirst({ where: { status: { in: ['PENDING', 'APPROVED'] }, availability: { OR: ranges } } }),
+          tx.charge.findFirst({ where: { OR: ranges } }),
+        ])
+        if (lesson || test) throw new Error('SLOT_UNAVAILABLE')
         ids = availabilityIds
       } else if (minutes % SLOT_MINUTES === 0) {
         // Booking directly into a clicked calendar time — the slot(s) may

@@ -21,6 +21,15 @@ type Slot = {
 
 type Student = { id: string; name: string; phone: string | null }
 
+// A practical / internal test booked from the calendar (a Charge, not a slot)
+type TestEvent = {
+  id: string
+  type: 'PRACTICAL_TEST' | 'INTERNAL_TEST'
+  startTime: string
+  endTime: string
+  student: { name: string }
+}
+
 type LessonGroup = {
   ids: string[]
   slotIds: string[]
@@ -119,6 +128,7 @@ function groupUpcomingForBulk(slots: Slot[]): LessonGroup[] {
 
 export default function AvailabilityPage() {
   const [slots, setSlots] = useState<Slot[]>([])
+  const [tests, setTests] = useState<TestEvent[]>([])
   const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date(), { weekStartsOn: 0 }))
   const [mobileDay, setMobileDay] = useState(() => new Date())
   const [creating, setCreating] = useState(false)
@@ -149,9 +159,13 @@ export default function AvailabilityPage() {
   const [shiftResult, setShiftResult] = useState('')
 
   async function fetchSlots() {
-    const res = await fetch('/api/availability')
-    const data = await res.json()
-    setSlots(data)
+    const [res, testsRes] = await Promise.all([fetch('/api/availability'), fetch('/api/charges')])
+    const data: Slot[] = await res.json()
+    const testData: TestEvent[] = testsRes.ok ? await testsRes.json() : []
+    // A free hour under a test isn't free — don't offer to book or advertise it
+    setSlots(data.filter(s => s.isBooked || s.isBlocked || !testData.some(t =>
+      new Date(s.startTime) < new Date(t.endTime) && new Date(s.endTime) > new Date(t.startTime))))
+    setTests(testData)
   }
   useEffect(() => { fetchSlots() }, [])
 
@@ -260,6 +274,29 @@ export default function AvailabilityPage() {
       const start = new Date(s.startTime).getTime(); const end = new Date(s.endTime).getTime()
       return !blocks.some(b => start >= new Date(b.startTime).getTime() && end <= new Date(b.endTime).getTime())
     })
+  }
+
+  // Slots and tests of one day, in time order
+  function getDayItems(day: Date, compact: boolean) {
+    const items = getDaySlots(day).map(slot => ({
+      time: new Date(slot.startTime).getTime(),
+      node: <SlotCard key={slot.id} slot={slot} compact={compact} />,
+    }))
+    for (const t of tests) {
+      if (!isSameDay(new Date(t.startTime), day)) continue
+      items.push({
+        time: new Date(t.startTime).getTime(),
+        node: (
+          <div key={t.id} className={`rounded-lg bg-yellow-100 text-yellow-900 border border-yellow-400 ${compact ? 'text-xs p-1.5' : 'p-3'}`}>
+            <span className="font-semibold">{format(new Date(t.startTime), 'HH:mm')}</span>
+            <span className="text-xs mr-1">–{format(new Date(t.endTime), 'HH:mm')}</span>
+            <p className="text-xs font-medium mt-0.5">🚗 {t.type === 'PRACTICAL_TEST' ? 'מבחן מעשי' : 'טסט פנימי'}</p>
+            <p className={compact ? 'text-xs truncate' : 'font-medium text-sm'}>{t.student.name}</p>
+          </div>
+        ),
+      })
+    }
+    return items.sort((a, b) => a.time - b.time).map(i => i.node)
   }
 
   function openLessonModal(slot: Slot) {
@@ -532,6 +569,7 @@ export default function AvailabilityPage() {
         <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-purple-200 inline-block"></span>ממתין לפרסום</span>
         <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-orange-200 inline-block"></span>מוזמן (לחץ)</span>
         <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-red-200 inline-block"></span>חסום</span>
+        <span className="flex items-center gap-1"><span className="w-3 h-3 rounded bg-yellow-200 inline-block"></span>מבחן / טסט</span>
       </div>
 
       {/* Week navigation */}
@@ -570,11 +608,9 @@ export default function AvailabilityPage() {
             )}
           </div>
           <div className="space-y-2">
-            {getDaySlots(mobileDay).length === 0 ? (
+            {getDayItems(mobileDay, false).length === 0 ? (
               <p className="text-gray-400 text-sm text-center py-6">אין שעות ביום זה</p>
-            ) : getDaySlots(mobileDay).map(slot => (
-              <SlotCard key={slot.id} slot={slot} />
-            ))}
+            ) : getDayItems(mobileDay, false)}
           </div>
         </div>
       </div>
@@ -582,7 +618,7 @@ export default function AvailabilityPage() {
       {/* ── DESKTOP view ── */}
       <div className="hidden md:grid grid-cols-6 gap-3">
         {days.map(day => {
-          const daySlots = getDaySlots(day)
+          const dayItems = getDayItems(day, true)
           return (
             <div key={day.toISOString()} className={`bg-white rounded-xl shadow p-3 ${isPast(day) ? 'opacity-50' : ''}`}>
               <div className="text-center mb-3 pb-2 border-b">
@@ -591,9 +627,9 @@ export default function AvailabilityPage() {
                 <div className="text-xs text-gray-400">{format(day, 'MMM', { locale: he })}</div>
               </div>
               <div className="space-y-1 min-h-[60px]">
-                {daySlots.length === 0 ? (
+                {dayItems.length === 0 ? (
                   <p className="text-xs text-gray-300 text-center py-2">אין</p>
-                ) : daySlots.map(slot => <SlotCard key={slot.id} slot={slot} compact />)}
+                ) : dayItems}
               </div>
             </div>
           )
