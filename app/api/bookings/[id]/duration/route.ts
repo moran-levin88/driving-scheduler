@@ -82,7 +82,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
       // multiple target) never matches a published slot — only a full
       // 20-min chunk starting exactly on the grid can reuse one.
       let slot = chunkMinutes === SLOT_MINUTES
-        ? await prisma.availability.findFirst({ where: { instructorId, startTime: cursor } })
+        ? await prisma.availability.findFirst({ where: { instructorId, startTime: cursor }, orderBy: { adHoc: 'asc' } })
         : null
       // A block only matters for a future slot — backdating into one that
       // was just marked blocked back then is fine.
@@ -146,9 +146,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     }
     if (trim) {
       // The freed tail of the trimmed row follows the same rule as any
-      // released slot: reopened only if it came from a published slot or the
-      // week is actually open to students.
-      const tail = await freedSlotState(instructorId, lastKeptEnd, trim.booking.availability.adHoc)
+      // released slot: reopened only if it came from a published slot.
+      const tail = freedSlotState(trim.booking.availability.adHoc)
       ops.push(
         prisma.availability.update({ where: { id: trim.booking.availabilityId }, data: { endTime: lastKeptEnd } }),
         prisma.availability.create({

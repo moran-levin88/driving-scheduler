@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { releaseSlots, hideFreeSlotsUnder } from '@/lib/availabilityRelease'
+import { releaseSlots } from '@/lib/availabilityRelease'
 import { isTimeTaken } from '@/lib/timeConflict'
 import { updateCalendarEvent } from '@/lib/calendar'
 import { sendBookingApproved } from '@/lib/email'
@@ -69,6 +69,7 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
 
     const existingFree = await prisma.availability.findFirst({
       where: { startTime: newSlotStart, isBooked: false, isBlocked: false },
+      orderBy: { adHoc: 'asc' },
     })
 
     if (existingFree) {
@@ -83,7 +84,6 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   }
 
   await releaseSlots(chain.map(b => b.availabilityId))
-  await hideFreeSlotsUnder(instructorId, newStart, chainEnd)
 
   // Update calendar event to new time
   if ((first as any).calendarEventId) {

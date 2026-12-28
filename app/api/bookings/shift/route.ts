@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { releaseSlots, hideFreeSlotsUnder } from '@/lib/availabilityRelease'
+import { releaseSlots } from '@/lib/availabilityRelease'
 import { isTimeTaken } from '@/lib/timeConflict'
 import { updateCalendarEvent } from '@/lib/calendar'
 import { sendBookingShifted } from '@/lib/email'
@@ -83,7 +83,6 @@ export async function POST(req: NextRequest) {
   }
 
   const oldSlotIds: string[] = []
-  const newRanges: { instructorId: string; start: Date; end: Date }[] = []
 
   for (const group of groups) {
     const first = group.bookings[0]
@@ -113,6 +112,7 @@ export async function POST(req: NextRequest) {
 
       const existingAtTarget = await prisma.availability.findFirst({
         where: { startTime: newSlotStart, endTime: newSlotEnd, isBooked: false, isBlocked: false },
+        orderBy: { adHoc: 'asc' },
       })
 
       if (existingAtTarget) {
@@ -134,7 +134,6 @@ export async function POST(req: NextRequest) {
 
     const newStart = new Date(oldStart.getTime() + shiftMs)
     const newEnd = new Date(oldEnd.getTime() + shiftMs)
-    newRanges.push({ instructorId: first.availability.instructorId, start: newStart, end: newEnd })
 
     if (first.calendarEventId) {
       await updateCalendarEvent(first.calendarEventId, newStart, newEnd)
@@ -153,7 +152,6 @@ export async function POST(req: NextRequest) {
   }
 
   await releaseSlots(oldSlotIds)
-  for (const r of newRanges) await hideFreeSlotsUnder(r.instructorId, r.start, r.end)
 
   if (groups.length === 0) {
     return NextResponse.json({ error: 'לא נמצא שיעור מתאים להזזה' }, { status: 400 })

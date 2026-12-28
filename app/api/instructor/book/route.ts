@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
             tx.charge.findFirst({ where: { startTime: { lt: slotEnd }, endTime: { gt: cursor } } }),
           ])
           if (conflict || chargeConflict) throw new Error('SLOT_UNAVAILABLE')
-          let slot = await tx.availability.findFirst({ where: { instructorId, startTime: cursor } })
+          let slot = await tx.availability.findFirst({ where: { instructorId, startTime: cursor }, orderBy: { adHoc: 'asc' } })
           // A "block" only matters for a future slot — backdating a lesson
           // into one that was just marked blocked back then is fine.
           if (slot?.isBlocked && !isPast) throw new Error('SLOT_UNAVAILABLE')
@@ -89,7 +89,7 @@ export async function POST(req: NextRequest) {
           tx.charge.findFirst({ where: { startTime: { lt: end }, endTime: { gt: start } } }),
         ])
         if (conflict || chargeConflict) throw new Error('SLOT_UNAVAILABLE')
-        let slot = await tx.availability.findFirst({ where: { instructorId, startTime: start, endTime: end } })
+        let slot = await tx.availability.findFirst({ where: { instructorId, startTime: start, endTime: end }, orderBy: { adHoc: 'asc' } })
         if (slot?.isBlocked && !isPast) throw new Error('SLOT_UNAVAILABLE')
         if (!slot) {
           slot = await tx.availability.create({ data: { instructorId, startTime: start, endTime: end, isBooked: false, adHoc: true } })

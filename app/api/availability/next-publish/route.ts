@@ -15,7 +15,7 @@ export async function GET() {
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const next = await prisma.availability.findFirst({
-    where: { publishAt: { gt: new Date() }, isBlocked: false },
+    where: { publishAt: { gt: new Date() }, isBlocked: false, adHoc: false },
     orderBy: { publishAt: 'asc' },
     select: { publishAt: true },
   })

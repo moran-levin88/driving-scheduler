@@ -44,20 +44,26 @@ export async function POST(req: NextRequest) {
   }
 
   // Capture original times before any updates
-  const origA = bookingsA.map(b => ({ start: b.availability.startTime, end: b.availability.endTime }))
-  const origB = bookingsB.map(b => ({ start: b.availability.startTime, end: b.availability.endTime }))
+  const slotTime = (b: typeof bookingsA[number]) => ({
+    start: b.availability.startTime, end: b.availability.endTime,
+    adHoc: b.availability.adHoc, publishAt: b.availability.publishAt,
+  })
+  const origA = bookingsA.map(slotTime)
+  const origB = bookingsB.map(slotTime)
 
-  // Swap the startTime/endTime of each pair of availability slot records.
-  // The bookings keep pointing to the same slot records — only the records' times change.
-  // No new records are created, so no duplicate-slot issues.
+  // Swap the times of each pair of availability slot records. The bookings keep
+  // pointing to the same records — no new records, so no duplicate-slot issues.
+  // Whether a time was published (adHoc / publishAt) moves along with it.
   for (let i = 0; i < bookingsA.length; i++) {
+    const { start: startB, end: endB, ...publicationB } = origB[i]
+    const { start: startA, end: endA, ...publicationA } = origA[i]
     await prisma.availability.update({
       where: { id: bookingsA[i].availabilityId },
-      data: { startTime: origB[i].start, endTime: origB[i].end },
+      data: { startTime: startB, endTime: endB, ...publicationB },
     })
     await prisma.availability.update({
       where: { id: bookingsB[i].availabilityId },
-      data: { startTime: origA[i].start, endTime: origA[i].end },
+      data: { startTime: startA, endTime: endA, ...publicationA },
     })
   }
 
