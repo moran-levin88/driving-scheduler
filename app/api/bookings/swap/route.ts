@@ -34,7 +34,12 @@ export async function POST(req: NextRequest) {
   if (bookingsA.length === 0 || bookingsB.length === 0) {
     return NextResponse.json({ error: 'שיעורים לא נמצאו' }, { status: 404 })
   }
-  if (bookingsA.length !== bookingsB.length) {
+  // Same number of rows isn't enough: a 30-min lesson is one row, like a 20-min
+  // one, and swapping them would silently change how long each student drives.
+  // Equal lengths also mean the swap can't create an overlap.
+  const minutesOf = (list: typeof bookingsA) => list.reduce((sum, b) =>
+    sum + Math.round((b.availability.endTime.getTime() - b.availability.startTime.getTime()) / 60000), 0)
+  if (bookingsA.length !== bookingsB.length || minutesOf(bookingsA) !== minutesOf(bookingsB)) {
     return NextResponse.json({ error: 'ניתן להחליף רק בין שיעורים באורך זהה' }, { status: 400 })
   }
 
