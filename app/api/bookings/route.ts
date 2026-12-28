@@ -71,6 +71,14 @@ export async function POST(req: NextRequest) {
       })
       if (testConflict) throw new Error('SLOT_UNAVAILABLE')
 
+      const lessonConflict = await tx.booking.findFirst({
+        where: {
+          status: { in: ['PENDING', 'APPROVED'] },
+          availability: { OR: slots.map(s => ({ startTime: { lt: s.endTime }, endTime: { gt: s.startTime } })) },
+        },
+      })
+      if (lessonConflict) throw new Error('SLOT_UNAVAILABLE')
+
       // Enforce isRestricted: lesson must not end in the last 20 min of that day's availability
       const studentUser = await tx.user.findUnique({ where: { id: studentId }, select: { isRestricted: true } })
       if (studentUser?.isRestricted) {

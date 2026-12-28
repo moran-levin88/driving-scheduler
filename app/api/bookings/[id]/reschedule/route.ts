@@ -4,7 +4,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { releaseSlots } from '@/lib/availabilityRelease'
+import { releaseSlots, hideFreeSlotsUnder } from '@/lib/availabilityRelease'
+import { isTimeTaken } from '@/lib/timeConflict'
 import { updateCalendarEvent } from '@/lib/calendar'
 import { sendBookingApproved } from '@/lib/email'
 
@@ -56,17 +57,8 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
   const oldEnd   = last.availability.endTime
 
   // Check for conflicts at the target time range
-  const chainStart = newStart
-  const chainEnd   = new Date(last.availability.endTime.getTime() + shiftMs)
-  const conflict = await prisma.availability.findFirst({
-    where: {
-      instructorId,
-      startTime: { gte: chainStart, lt: chainEnd },
-      isBooked: true,
-      id: { notIn: chain.map(b => b.availabilityId) },
-    },
-  })
-  if (conflict) {
+  const chainEnd = new Date(last.availability.endTime.getTime() + shiftMs)
+  if (await isTimeTaken(instructorId, newStart, chainEnd, chain.map(b => b.id))) {
     return NextResponse.json({ error: 'אחת מהשעות במועד החלופי כבר תפוסה' }, { status: 409 })
   }
 
@@ -82,15 +74,16 @@ export async function PATCH(req: NextRequest, { params }: { params: Promise<{ id
     if (existingFree) {
       await prisma.booking.update({ where: { id: b.id }, data: { availabilityId: existingFree.id, status: 'APPROVED' } })
       await prisma.availability.update({ where: { id: existingFree.id }, data: { isBooked: true } })
-      await releaseSlots([b.availabilityId])
     } else {
       const newSlot = await prisma.availability.create({
         data: { instructorId, startTime: newSlotStart, endTime: newSlotEnd, isBooked: true, adHoc: true },
       })
       await prisma.booking.update({ where: { id: b.id }, data: { availabilityId: newSlot.id, status: 'APPROVED' } })
-      await releaseSlots([b.availabilityId])
     }
   }
+
+  await releaseSlots(chain.map(b => b.availabilityId))
+  await hideFreeSlotsUnder(instructorId, newStart, chainEnd)
 
   // Update calendar event to new time
   if ((first as any).calendarEventId) {

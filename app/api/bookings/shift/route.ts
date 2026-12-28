@@ -4,7 +4,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { getServerSession } from 'next-auth'
 import { authOptions } from '@/lib/auth'
 import { prisma } from '@/lib/prisma'
-import { releaseSlots } from '@/lib/availabilityRelease'
+import { releaseSlots, hideFreeSlotsUnder } from '@/lib/availabilityRelease'
+import { isTimeTaken } from '@/lib/timeConflict'
 import { updateCalendarEvent } from '@/lib/calendar'
 import { sendBookingShifted } from '@/lib/email'
 
@@ -62,6 +63,28 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // Check every lesson before moving any, so a bulk shift is all-or-nothing
+  const movingIds = groups.flatMap(g => g.bookings.map(b => b.id))
+  for (const group of groups) {
+    const { startTime, instructorId } = group.bookings[0].availability
+    const endTime = group.bookings[group.bookings.length - 1].availability.endTime
+    const shiftMs = usePrecise
+      ? new Date(targetStartTimeIso).getTime() - startTime.getTime()
+      : minutes * 60 * 1000 * (direction === 'later' ? 1 : -1)
+    const taken = await isTimeTaken(
+      instructorId, new Date(startTime.getTime() + shiftMs), new Date(endTime.getTime() + shiftMs), movingIds,
+    )
+    if (taken) {
+      const error = usePrecise
+        ? 'השעה הזו כבר תפוסה'
+        : `השעה החדשה של ${group.bookings[0].student.name} כבר תפוסה — אף שיעור לא הוזז`
+      return NextResponse.json({ error }, { status: 409 })
+    }
+  }
+
+  const oldSlotIds: string[] = []
+  const newRanges: { instructorId: string; start: Date; end: Date }[] = []
+
   for (const group of groups) {
     const first = group.bookings[0]
     const last = group.bookings[group.bookings.length - 1]
@@ -96,7 +119,7 @@ export async function POST(req: NextRequest) {
         // Reassign booking to the pre-existing slot, free the original slot.
         await prisma.booking.update({ where: { id: b.id }, data: { availabilityId: existingAtTarget.id } })
         await prisma.availability.update({ where: { id: existingAtTarget.id }, data: { isBooked: true } })
-        await releaseSlots([oldSlotId])
+        oldSlotIds.push(oldSlotId)
       } else {
         // Create a new booked slot at the target time and free the original.
         // Never mutate the slot's time in place — that causes duplicates when the
@@ -105,12 +128,13 @@ export async function POST(req: NextRequest) {
           data: { instructorId, startTime: newSlotStart, endTime: newSlotEnd, isBooked: true, adHoc: true },
         })
         await prisma.booking.update({ where: { id: b.id }, data: { availabilityId: newSlot.id } })
-        await releaseSlots([oldSlotId])
+        oldSlotIds.push(oldSlotId)
       }
     }
 
     const newStart = new Date(oldStart.getTime() + shiftMs)
     const newEnd = new Date(oldEnd.getTime() + shiftMs)
+    newRanges.push({ instructorId: first.availability.instructorId, start: newStart, end: newEnd })
 
     if (first.calendarEventId) {
       await updateCalendarEvent(first.calendarEventId, newStart, newEnd)
@@ -127,6 +151,9 @@ export async function POST(req: NextRequest) {
       )
     }
   }
+
+  await releaseSlots(oldSlotIds)
+  for (const r of newRanges) await hideFreeSlotsUnder(r.instructorId, r.start, r.end)
 
   if (groups.length === 0) {
     return NextResponse.json({ error: 'לא נמצא שיעור מתאים להזזה' }, { status: 400 })
